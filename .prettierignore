@@ -1,0 +1,7 @@
+node_modules
+dist
+.angular
+.data
+coverage
+package-lock.json
+server/drizzle/meta
