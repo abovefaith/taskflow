@@ -1,0 +1,31 @@
+# Full production-like stack: PostgreSQL + API serving the Angular app.
+#   docker compose up --build    ->  http://localhost:8080
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: taskflow
+      POSTGRES_PASSWORD: taskflow
+      POSTGRES_DB: taskflow
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U taskflow -d taskflow']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://taskflow:taskflow@db:5432/taskflow
+      # Override in real deployments: JWT_SECRET=$(openssl rand -base64 48)
+      JWT_SECRET: ${JWT_SECRET:-local-compose-only-secret-change-me-0123456789}
+    ports:
+      - '8080:8080'
+
+volumes:
+  pgdata:
