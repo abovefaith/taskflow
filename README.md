@@ -167,16 +167,53 @@ curl -b jar 'localhost:3000/api/tasks?sort=dueDate&order=asc&status=todo'
 
 ## Deploying to Google Cloud Run
 
-The image listens on `$PORT` (8080 by default) and shuts down gracefully when Cloud Run stops it.
+The image listens on `$PORT` (8080 by default) and shuts down gracefully when Cloud Run stops it. Both credentials, the database URL and the JWT signing key, are kept in **Secret Manager**. They never appear as plain environment variables, in shell history or in the service configuration.
+
+You need a Google Cloud project with billing enabled, and a hosted PostgreSQL database with a standard `postgres://` or `postgresql://` connection string. A free [Neon](https://neon.tech) database works well.
+
+**1. Enable the required services**
 
 ```bash
-# One-time: create a Cloud SQL for PostgreSQL instance (or use Neon, Supabase, etc.)
+gcloud config set project YOUR_PROJECT_ID
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com \
+  artifactregistry.googleapis.com secretmanager.googleapis.com
+```
+
+**2. Store the secrets.** `printf` is used because it doesn't add the trailing newline that `echo` would put into the secret value.
+
+```bash
+# A random 48-byte signing key for session tokens
+printf '%s' "$(openssl rand -base64 48)" | gcloud secrets create taskflow-jwt-secret --data-file=-
+
+# The database connection string, e.g. postgresql://user:pass@host/db?sslmode=require
+printf '%s' 'YOUR_DATABASE_URL' | gcloud secrets create taskflow-database-url --data-file=-
+```
+
+**3. Allow the Cloud Run service account to read them**
+
+```bash
+PROJECT_NUMBER=$(gcloud projects describe "$(gcloud config get-value project)" --format='value(projectNumber)')
+gcloud projects add-iam-policy-binding "$(gcloud config get-value project)" \
+  --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \
+  --role="roles/secretmanager.secretAccessor"
+```
+
+**4. Build and deploy.** Cloud Build builds the image from the `Dockerfile`.
+
+```bash
 gcloud run deploy taskflow \
   --source . \
   --region us-central1 \
   --allow-unauthenticated \
-  --set-env-vars "DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/taskflow" \
-  --set-secrets "JWT_SECRET=taskflow-jwt-secret:latest"
+  --set-secrets "DATABASE_URL=taskflow-database-url:latest,JWT_SECRET=taskflow-jwt-secret:latest"
+```
+
+When it finishes, `https://<service-url>/api/health` should return `{"status":"ok","database":"postgres"}`.
+
+**Changing a secret.** Add a new version, then redeploy so new instances pick it up:
+
+```bash
+printf '%s' 'NEW_DATABASE_URL' | gcloud secrets versions add taskflow-database-url --data-file=-
 ```
 
 Migrations run automatically at startup. For multi-instance rollouts, run `npm run db:migrate -w server` as a separate release step instead.
